@@ -1,4 +1,9 @@
 #include "cminusf_builder.hpp"
+#include "BasicBlock.hpp"
+#include "Constant.hpp"
+#include "GlobalVariable.hpp"
+#include "Type.hpp"
+#include "ast.hpp"
 
 #define CONST_FP(num) ConstantFP::get((float)num, module.get())
 #define CONST_INT(num) ConstantInt::get(num, module.get())
@@ -58,8 +63,44 @@ Value* CminusfBuilder::visit(ASTNum &node) {
 }
 
 Value* CminusfBuilder::visit(ASTVarDeclaration &node) {
-    // TODO: This function is empty now.
-    // Add some code here.
+    // 1. check llvm type of variable
+    Type *var_type;
+    if (node.type == TYPE_INT) {
+        var_type = INT32_T;
+    } else {
+        var_type = FLOAT_T;
+    }
+
+    // 2. check single var or array
+    if (node.num != nullptr) {
+        // get array size
+        int array_size = node.num->i_val;
+        // create llvm array type
+        var_type = ArrayType::get(var_type, array_size);
+    }
+
+    // 3. allocate memory according to scope
+    if (scope.in_global()) {
+        // global
+        // create a global var 0 initalizer
+        Constant *init = ConstantZero::get(var_type, module.get());
+        // create global var
+        auto *global_var = GlobalVariable::create(
+            node.id,
+            module.get(),
+            var_type,
+            false,
+            init
+        );
+        scope.push(node.id, global_var);
+        return global_var;
+    } else {
+        // local
+        // use alloca inst to alloc mem on frame of cur func
+        auto *local_var_alloc = builder->create_alloca(var_type);
+        scope.push(node.id, local_var_alloc);
+        return local_var_alloc;
+    }
     return nullptr;
 }
 
@@ -127,9 +168,8 @@ Value* CminusfBuilder::visit(ASTParam &node) {
 }
 
 Value* CminusfBuilder::visit(ASTCompoundStmt &node) {
-    // TODO: This function is not complete.
-    // You may need to add some code here
-    // to deal with complex statements. 
+    // enter the scope
+    scope.enter();
     
     for (auto &decl : node.local_declarations) {
         decl->accept(*this);
@@ -140,6 +180,9 @@ Value* CminusfBuilder::visit(ASTCompoundStmt &node) {
         if (builder->get_insert_block()->get_terminator() == nullptr)
             break;
     }
+
+    scope.exit();
+
     return nullptr;
 }
 
@@ -190,8 +233,61 @@ Value* CminusfBuilder::visit(ASTSelectionStmt &node) {
 }
 
 Value* CminusfBuilder::visit(ASTIterationStmt &node) {
-    // TODO: This function is empty now.
-    // Add some code here.
+    // 1. get cur func
+    Function *func = builder->get_insert_block()->get_parent();
+
+    BasicBlock *CondBB = BasicBlock::create(
+        module.get(), 
+        "while.cond",
+        func
+    );
+    BasicBlock *LoopBB = BasicBlock::create(
+        module.get(),
+        "while.body",
+        func
+    );
+    BasicBlock *AfterBB = BasicBlock::create(
+        module.get(),
+        "while.after",
+        func
+    );
+
+    // 3. jump to cond bb
+    builder->create_br(CondBB);
+
+    // 4. gen code for CondBB
+    builder->set_insert_point(CondBB);
+
+    // 4.1 cal value of cond expr
+    Value *cond_val = node.expression->accept(*this);
+
+    // 4.2 cmp 0 with cond -> bool
+    Value *is_true;
+    if (cond_val->get_type()->is_integer_type()) {
+        // int: cond != 0
+        is_true = builder->create_icmp_ne(cond_val, CONST_INT(0));
+    } else {
+        // float: cond != 0.0
+        is_true = builder->create_fcmp_ne(cond_val, CONST_FP(0.0));
+    }
+
+    // 4.3 create conditional branch
+    builder->create_cond_br(is_true, LoopBB, AfterBB);
+
+    // 5. gen code for LoopBB
+    builder->set_insert_point(LoopBB);
+
+    // 5.1 exec loop stat
+    node.statement->accept(*this);
+
+    // 5.2 after exec, jump to condBB
+    if (builder->get_insert_block()->get_terminator() == nullptr) {
+        builder->create_br(CondBB);
+    }
+
+    // 6. set afterBB
+    builder->set_insert_point(AfterBB);
+
     return nullptr;
 }
 
@@ -302,8 +398,8 @@ Value* CminusfBuilder::visit(ASTAssignExpression &node) {
 }
 
 Value* CminusfBuilder::visit(ASTSimpleExpression &node) {
-    // TODO: This function is empty now.
-    // Add some code here.
+    
+
     return nullptr;
 }
 
