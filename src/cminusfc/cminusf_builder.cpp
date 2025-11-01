@@ -6,6 +6,8 @@
 #include "Value.hpp"
 #include "ast.hpp"
 
+#include "logging.hpp"
+
 #define CONST_FP(num) ConstantFP::get((float)num, module.get())
 #define CONST_INT(num) ConstantInt::get(num, module.get())
 
@@ -406,7 +408,7 @@ Value* CminusfBuilder::visit(ASTSimpleExpression &node) {
 
     // 2. Cmp Case: Eval both l&rhs
     Value *lhs = node.additive_expression_l->accept(*this);
-    Value *rhs = node.additive_expression_l->accept(*this);
+    Value *rhs = node.additive_expression_r->accept(*this);
 
     // Basic error check
     if (lhs == nullptr || rhs == nullptr) {
@@ -514,20 +516,35 @@ Value* CminusfBuilder::visit(ASTTerm &node) {
 
 Value* CminusfBuilder::visit(ASTCall &node) {
     auto *func = dynamic_cast<Function *>(scope.find(node.id));
+    assert(func && "Identifier is not a function");
+
     std::vector<Value *> args;
-    auto param_type = func->get_function_type()->param_begin();
+    auto param_type_iter = func->get_function_type()->param_begin();
+    
     for (auto &arg : node.args) {
         auto *arg_val = arg->accept(*this);
-        if (!arg_val->get_type()->is_pointer_type() &&
-            *param_type != arg_val->get_type()) {
-            if (arg_val->get_type()->is_integer_type()) {
+        if (!arg_val) return nullptr;
+
+        Type *expected_type = *param_type_iter;
+        Type *actual_type = arg_val->get_type();
+
+        if (actual_type != expected_type) {
+            if (actual_type->is_int1_type() && 
+                expected_type->is_int32_type()) {
+                // Handle i1(bool) -> i32 situation
+                arg_val = builder->create_zext(arg_val, INT32_T);
+            } else if (actual_type->is_int32_type() && 
+                expected_type->is_float_type()) {
+                // Handle i32 -> float
                 arg_val = builder->create_sitofp(arg_val, FLOAT_T);
-            } else {
+            } else if (actual_type->is_float_type() &&
+                expected_type->is_int32_type()) {
                 arg_val = builder->create_fptosi(arg_val, INT32_T);
             }
         }
+
         args.push_back(arg_val);
-        param_type++;
+        param_type_iter++;
     }
 
     return builder->create_call(static_cast<Function *>(func), args);
