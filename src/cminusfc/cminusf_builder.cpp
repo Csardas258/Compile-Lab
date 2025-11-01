@@ -258,19 +258,26 @@ Value* CminusfBuilder::visit(ASTIterationStmt &node) {
     // 1. get cur func
     Function *func = builder->get_insert_block()->get_parent();
 
+    // 2. gen unique name
+    static int while_counter = 0;
+    while_counter++;
+    std::string cond_label = "while.cond." + std::to_string(while_counter);
+    std::string body_label = "while.body." + std::to_string(while_counter);
+    std::string after_label = "while.after." + std::to_string(while_counter);
+
     BasicBlock *CondBB = BasicBlock::create(
         module.get(), 
-        "while.cond",
+        cond_label,
         func
     );
     BasicBlock *LoopBB = BasicBlock::create(
         module.get(),
-        "while.body",
+        body_label,
         func
     );
     BasicBlock *AfterBB = BasicBlock::create(
         module.get(),
-        "while.after",
+        after_label,
         func
     );
 
