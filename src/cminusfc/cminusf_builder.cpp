@@ -6,8 +6,6 @@
 #include "Value.hpp"
 #include "ast.hpp"
 
-#include "logging.hpp"
-
 #define CONST_FP(num) ConstantFP::get((float)num, module.get())
 #define CONST_INT(num) ConstantInt::get(num, module.get())
 
@@ -388,12 +386,15 @@ Value* CminusfBuilder::visit(ASTAssignExpression &node) {
     auto *expr_result = node.expression->accept(*this);
     context.require_lvalue = true;
     auto *var_addr = node.var->accept(*this);
-    if (var_addr->get_type()->get_pointer_element_type() !=
-        expr_result->get_type()) {
-        if (expr_result->get_type() == INT32_T) {
-            expr_result = builder->create_sitofp(expr_result, FLOAT_T);
-        } else {
+    auto var_type = var_addr->get_type()->get_pointer_element_type();
+    if (var_type != expr_result->get_type()) {
+        if (var_type == INT32_T) {
+            if (expr_result->get_type() == FLOAT_T)
             expr_result = builder->create_fptosi(expr_result, INT32_T);
+            else
+            expr_result = builder->create_zext(expr_result, INT32_T);
+        } else {
+            expr_result = builder->create_sitofp(expr_result, FLOAT_T);
         }
     }
     builder->create_store(expr_result, var_addr);
@@ -416,11 +417,36 @@ Value* CminusfBuilder::visit(ASTSimpleExpression &node) {
         return nullptr;
     }
 
-    // 3. Determine the type of cmp (i or f)
+    // 3. Align types(Type Unification)
+    Type *lhs_type = lhs->get_type();
+    Type *rhs_type = rhs->get_type();
+
+    if (lhs_type != rhs_type) {
+        if (lhs_type->is_float_type() || rhs_type->is_float_type()) {
+            if (!lhs_type->is_float_type()) {
+                lhs = builder->create_sitofp(lhs, FLOAT_T);
+            } else {
+                rhs = builder->create_sitofp(rhs, FLOAT_T);
+            }
+        } else if (lhs_type->is_int32_type() || rhs_type->is_int32_type()) {
+            if (!lhs_type->is_int32_type()) {
+                lhs = builder->create_zext(lhs, INT32_T);
+            } else {
+                rhs = builder->create_zext(rhs, INT32_T);
+            }
+        } else {
+            assert(lhs_type != rhs_type && "Incompatible types for comparison.\n");
+        }
+    } else if (lhs_type->is_int1_type() && rhs_type->is_int1_type()) {
+        lhs = builder->create_zext(lhs, INT32_T);
+        rhs = builder->create_zext(rhs, INT32_T);
+    }
+
+    // 4. Determine the type of cmp (i or f)
     bool is_int = lhs->get_type()->is_integer_type();
     bool is_float = lhs->get_type()->is_float_type();
 
-    // 4. Gen correct cmp inst based on op and type
+    // 5. Gen correct cmp inst based on op and type
     if (is_int) {
         switch (node.op) {
             case OP_LT: // <
