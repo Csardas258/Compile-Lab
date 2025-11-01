@@ -3,6 +3,7 @@
 #include "Constant.hpp"
 #include "GlobalVariable.hpp"
 #include "Type.hpp"
+#include "Value.hpp"
 #include "ast.hpp"
 
 #define CONST_FP(num) ConstantFP::get((float)num, module.get())
@@ -398,7 +399,58 @@ Value* CminusfBuilder::visit(ASTAssignExpression &node) {
 }
 
 Value* CminusfBuilder::visit(ASTSimpleExpression &node) {
-    
+    // 1. Base Case: No cmp ops
+    if (node.additive_expression_r == nullptr) {
+        return node.additive_expression_l->accept(*this);
+    }
+
+    // 2. Cmp Case: Eval both l&rhs
+    Value *lhs = node.additive_expression_l->accept(*this);
+    Value *rhs = node.additive_expression_l->accept(*this);
+
+    // Basic error check
+    if (lhs == nullptr || rhs == nullptr) {
+        // Log an error
+        return nullptr;
+    }
+
+    // 3. Determine the type of cmp (i or f)
+    bool is_int = lhs->get_type()->is_integer_type();
+    bool is_float = lhs->get_type()->is_float_type();
+
+    // 4. Gen correct cmp inst based on op and type
+    if (is_int) {
+        switch (node.op) {
+            case OP_LT: // <
+                return builder->create_icmp_lt(lhs, rhs);
+            case OP_LE:
+                return builder->create_icmp_le(lhs, rhs);
+            case OP_GT:
+                return builder->create_icmp_gt(lhs, rhs);
+            case OP_EQ:
+                return builder->create_icmp_eq(lhs, rhs);
+            case OP_NEQ:
+                return builder->create_icmp_ne(lhs, rhs);
+            case OP_GE:
+                return builder->create_icmp_ge(lhs, rhs);
+        }
+    } else if (is_float) {
+        switch (node.op) {
+            case OP_LT: // <
+                return builder->create_fcmp_lt(lhs, rhs);
+            case OP_LE:
+                return builder->create_fcmp_le(lhs, rhs);
+            case OP_GT:
+                return builder->create_fcmp_gt(lhs, rhs);
+            case OP_EQ:
+                return builder->create_fcmp_eq(lhs, rhs);
+            case OP_NEQ:
+                return builder->create_fcmp_ne(lhs, rhs);
+            case OP_GE:
+                return builder->create_fcmp_ge(lhs, rhs);
+        }
+    }
+
 
     return nullptr;
 }
