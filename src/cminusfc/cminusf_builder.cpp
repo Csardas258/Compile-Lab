@@ -165,7 +165,25 @@ Value* CminusfBuilder::visit(ASTFunDeclaration &node) {
 }
 
 Value* CminusfBuilder::visit(ASTParam &node) {
-    return nullptr;
+    Type *param_llvm_type;
+
+    if (node.type == TYPE_INT) {
+        if (node.isarray) {
+            param_llvm_type = INT32PTR_T;
+        } else {
+            param_llvm_type = INT32_T;
+        }
+    } else {
+        if (node.isarray) {
+            param_llvm_type = FLOATPTR_T;
+        } else {
+            param_llvm_type = FLOAT_T;
+        }
+    }
+
+    auto alloca_inst = builder->create_alloca(param_llvm_type);
+
+    return alloca_inst;
 }
 
 Value* CminusfBuilder::visit(ASTCompoundStmt &node) {
@@ -201,6 +219,9 @@ Value* CminusfBuilder::visit(ASTSelectionStmt &node) {
     auto *contBB = BasicBlock::create(module.get(), "", context.func);
     Value *cond_val = nullptr;
     if (ret_val->get_type()->is_integer_type()) {
+        if (ret_val->get_type() == INT1_T) {
+            ret_val = builder->create_zext(ret_val, INT32_T);
+        }
         cond_val = builder->create_icmp_ne(ret_val, CONST_INT(0));
     } else {
         cond_val = builder->create_fcmp_ne(ret_val, CONST_FP(0.));
@@ -266,6 +287,9 @@ Value* CminusfBuilder::visit(ASTIterationStmt &node) {
     Value *is_true;
     if (cond_val->get_type()->is_integer_type()) {
         // int: cond != 0
+        if (cond_val->get_type()->is_int1_type()) {
+            cond_val = builder->create_zext(cond_val, INT32_T);
+        }
         is_true = builder->create_icmp_ne(cond_val, CONST_INT(0));
     } else {
         // float: cond != 0.0
@@ -282,7 +306,7 @@ Value* CminusfBuilder::visit(ASTIterationStmt &node) {
     node.statement->accept(*this);
 
     // 5.2 after exec, jump to condBB
-    if (builder->get_insert_block()->get_terminator() == nullptr) {
+    if (builder->get_insert_block() && !builder->get_insert_block()->is_terminated()) {
         builder->create_br(CondBB);
     }
 
